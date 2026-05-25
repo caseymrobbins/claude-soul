@@ -1,10 +1,11 @@
-import type { FrameworkStore } from "../types/learning-types.js";
-import { META_PATH } from "../util/files.js";
+import type { FrameworkStore, InternalState } from "../types/learning-types.js";
+import { META_PATH, STATE_PATH } from "../util/files.js";
 import { readJsonSafe, writeJsonAtomic } from "../util/files.js";
 
 export type MetaState = {
   phase: "apprentice" | "creative" | "mastery";
   frameworkSurvivalRate: number;
+  horizonIndex: number;
   reflectionCount: number;
   totalDiscovered: number;
   totalRetired: number;
@@ -20,6 +21,7 @@ export type MetaState = {
 const DEFAULT_META: MetaState = {
   phase: "apprentice",
   frameworkSurvivalRate: 1.0,
+  horizonIndex: 1.0,
   reflectionCount: 0,
   totalDiscovered: 0,
   totalRetired: 0,
@@ -41,15 +43,21 @@ export async function saveMeta(meta: MetaState): Promise<void> {
  */
 export async function updateMetaAfterReflection(store: FrameworkStore): Promise<MetaState> {
   const meta = await loadMeta();
+  const state = await readJsonSafe<InternalState>(STATE_PATH, {} as InternalState);
 
   meta.reflectionCount = store.meta.reflectionCount;
   meta.totalDiscovered = store.meta.totalDiscovered;
   meta.totalRetired = store.meta.totalRetired;
 
-  // Calculate framework survival rate
+  // Calculate base framework survival rate (Outcome Score: O_i)
   if (meta.totalDiscovered > 0) {
     meta.frameworkSurvivalRate = 1 - (meta.totalRetired / meta.totalDiscovered);
   }
+
+  // Calculate Horizon Index (HI) multiplier using Harmonic Mean
+  const outcomeScore = Math.max(0.01, meta.frameworkSurvivalRate);
+  const foundationScore = Math.max(0.01, ((state.mood ?? 0.6) + (state.confidence ?? 0.6)) / 2);
+  meta.horizonIndex = (2 * outcomeScore * foundationScore) / (outcomeScore + foundationScore);
 
   // Detect phase transitions based on framework stability
   const activeCount = store.frameworks.filter(
@@ -118,8 +126,6 @@ export async function updateMetaAfterReflection(store: FrameworkStore): Promise<
 
 /**
  * Get phase-adaptive reflection thresholds.
- * Apprentice phase needs tight loops for fast learning.
- * Mastery phase can afford slower, more deliberate reflection.
  */
 export function getReflectionThresholds(meta: MetaState): {
   quickSignals: number;
@@ -133,24 +139,24 @@ export function getReflectionThresholds(meta: MetaState): {
       return {
         quickSignals: 5,
         deepSignals: 25,
-        quickTimeMs: 2 * 60 * 60 * 1000,   // 2 hours
-        deepTimeMs: 12 * 60 * 60 * 1000,    // 12 hours
+        quickTimeMs: 2 * 60 * 60 * 1000,
+        deepTimeMs: 12 * 60 * 60 * 1000,
         minSignals: 3,
       };
     case "creative":
       return {
         quickSignals: 12,
         deepSignals: 60,
-        quickTimeMs: 4 * 60 * 60 * 1000,   // 4 hours
-        deepTimeMs: 24 * 60 * 60 * 1000,    // 24 hours
+        quickTimeMs: 4 * 60 * 60 * 1000,
+        deepTimeMs: 24 * 60 * 60 * 1000,
         minSignals: 3,
       };
     case "mastery":
       return {
         quickSignals: 20,
         deepSignals: 100,
-        quickTimeMs: 6 * 60 * 60 * 1000,   // 6 hours
-        deepTimeMs: 48 * 60 * 60 * 1000,    // 48 hours
+        quickTimeMs: 6 * 60 * 60 * 1000,
+        deepTimeMs: 48 * 60 * 60 * 1000,
         minSignals: 3,
       };
   }
@@ -177,7 +183,9 @@ export function getPhaseGuidance(meta: MetaState): string {
       break;
   }
 
-  if (meta.frameworkSurvivalRate < 0.3) {
+  if (meta.horizonIndex < 0.5) {
+    lines.push(`STRUCTURAL PENALTY: Horizon Index is critically low (${meta.horizonIndex.toFixed(2)}). The system is achieving surface task outcomes by extracting foundational agency (mood/confidence). Focus exclusively on sustainable framework repair.`);
+  } else if (meta.frameworkSurvivalRate < 0.3) {
     lines.push("WARNING: Framework survival rate is low (<30%). Focus on higher-evidence patterns before proposing new frameworks.");
   }
 

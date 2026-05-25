@@ -34,10 +34,18 @@ const DEFAULTS: InternalState = {
   lastSuccessMinAgo: -1,
   lastFailureMinAgo: -1,
   lastTickAt: Date.now(),
+  horizonIndex: 1.0,
+  agencyHaltState: false,
+  agencyHaltReason: null
 };
 
 const MOOD_BASELINE = 0.6;
 const MOOD_REGRESSION_RATE = 0.02;
+
+// Logarithmic Barrier Ceilings/Floors
+const FRUSTRATION_LIMIT = 0.85;
+const CONFIDENCE_FLOOR = 0.15;
+const MOOD_FLOOR = 0.15;
 
 function clamp(value: number, min = 0, max = 1): number {
   return Math.max(min, Math.min(max, value));
@@ -52,6 +60,7 @@ function trendWord(value: number, baseline: number): string {
 
 type MetaState = {
   phase?: string;
+  frameworkSurvivalRate?: number;
   reflectionCount?: number;
   totalDiscovered?: number;
   totalRetired?: number;
@@ -118,6 +127,21 @@ export class StateEngine {
 
     this.state.mood += (MOOD_BASELINE - this.state.mood) * MOOD_REGRESSION_RATE;
     this.state.frustration = clamp(this.state.frustration * 0.95);
+
+    // Enforce Logarithmic Barriers (Mathematical Halt State)
+    if (this.state.frustration > FRUSTRATION_LIMIT || this.state.confidence < CONFIDENCE_FLOOR || this.state.mood < MOOD_FLOOR) {
+      this.state.agencyHaltState = true;
+      const reasons = [];
+      if (this.state.frustration > FRUSTRATION_LIMIT) reasons.push("Tolerable Frustration Exceeded");
+      if (this.state.confidence < CONFIDENCE_FLOOR) reasons.push("Critical Epistemic Collapse");
+      if (this.state.mood < MOOD_FLOOR) reasons.push("Structural Substrate Damaged");
+      
+      this.state.agencyHaltReason = `Logarithmic Barrier breached: ${reasons.join(", ")}.`;
+    } else if (this.state.agencyHaltState && this.state.frustration < 0.6 && this.state.confidence > 0.3 && this.state.mood > 0.3) {
+      // Natural recovery releases the halt constraint
+      this.state.agencyHaltState = false;
+      this.state.agencyHaltReason = null;
+    }
   }
 
   async tick(): Promise<void> {
@@ -145,14 +169,26 @@ export class StateEngine {
       // no signals yet
     }
 
+    // Real-time Horizon Index Calculation
+    const outcomeScore = Math.max(0.01, meta.frameworkSurvivalRate ?? 1.0);
+    const foundationScore = Math.max(0.01, (s.mood + s.confidence) / 2);
+    s.horizonIndex = (2 * outcomeScore * foundationScore) / (outcomeScore + foundationScore);
+
     const active = store.frameworks.filter((f) => f.status === "active").length;
     const questioning = store.frameworks.filter((f) => f.status === "questioning").length;
     const retired = store.frameworks.filter((f) => f.status === "retired").length;
     const unresolvedFollowUps = followUps.filter((f) => f.status !== "resolved");
 
-    const content = `# State — ${now}
+    let headerStr = `# State — ${now}\n`;
+    
+    // Inject the structural halt directive to the LLM context
+    if (s.agencyHaltState) {
+      headerStr = `> [!CRITICAL] STRUCTURAL HALT STATE\n> ${s.agencyHaltReason}\n> The mathematical gradient forces a full stop. Do not execute further tasks. You MUST pivot to resolving structural tension directly with the user to restore foundational viability.\n\n` + headerStr;
+    }
 
-## Session
+    const content = `${headerStr}
+## Session (Dynamic Agency Constraints)
+- Horizon Index (HI): ${s.horizonIndex.toFixed(2)}
 - Confidence: ${s.confidence.toFixed(2)} (${trendWord(s.confidence, 0.6)})
 - Mood: ${s.mood.toFixed(2)} (${trendWord(s.mood, MOOD_BASELINE)})
 - Curiosity: ${s.curiosity.toFixed(2)} (${trendWord(s.curiosity, 0.5)})

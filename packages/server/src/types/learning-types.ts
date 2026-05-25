@@ -193,4 +193,10 @@ export type InternalState = {
   lastSuccessMinAgo: number;
   lastFailureMinAgo: number;
   lastTickAt: number;
+  // BEC-KL Substrate: The Epistemic Belief Distribution (b_t)
+  epistemicBelief: {
+    pSuccess: number;
+    pCorrection: number;
+  };
 };
+
