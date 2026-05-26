@@ -88,7 +88,9 @@ export type SignalType =
   | "topic_shift"
   | "depth_change"
   | "success"
-  | "confusion";
+  | "confusion"
+  | "tension_resolved"
+  | "boundary_respected";
 
 export type Tension = {
   id: string;
@@ -205,4 +207,3 @@ export type InternalState = {
     pCorrection: number;
   };
 };
-

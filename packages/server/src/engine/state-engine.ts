@@ -21,6 +21,8 @@ export type StateEvent =
   | { type: "tool_failure" }
   | { type: "successful_task"; complexity: "simple" | "complex" }
   | { type: "novel_topic" }
+  | { type: "tension_resolved" }
+  | { type: "boundary_respected" }
   | { type: "idle"; hours: number };
 
 const DEFAULTS: InternalState = {
@@ -36,7 +38,11 @@ const DEFAULTS: InternalState = {
   lastTickAt: Date.now(),
   horizonIndex: 1.0,
   agencyHaltState: false,
-  agencyHaltReason: null
+  agencyHaltReason: null,
+  epistemicBelief: {
+    pSuccess: 0.5,
+    pCorrection: 0.5,
+  },
 };
 
 const MOOD_BASELINE = 0.6;
@@ -77,11 +83,19 @@ export class StateEngine {
   private state: InternalState;
 
   constructor() {
-    this.state = { ...DEFAULTS };
+    this.state = structuredClone(DEFAULTS);
   }
 
   async load(): Promise<void> {
-    this.state = await readJsonSafe<InternalState>(STATE_PATH, { ...DEFAULTS });
+    const loaded = await readJsonSafe<InternalState>(STATE_PATH, structuredClone(DEFAULTS));
+    this.state = {
+      ...structuredClone(DEFAULTS),
+      ...loaded,
+      epistemicBelief: {
+        ...structuredClone(DEFAULTS).epistemicBelief,
+        ...(loaded.epistemicBelief ?? {}),
+      },
+    };
   }
 
   async save(): Promise<void> {
@@ -92,35 +106,62 @@ export class StateEngine {
     this.state.lastTickAt = Date.now();
 
     switch (event.type) {
-      case "session_start":
+      case "session_start": {
         this.state.confidence = 0.6;
         this.state.frustration = 0.0;
         this.state.curiosity = 0.5;
         this.state.mood = MOOD_BASELINE;
         break;
-      case "positive_interaction":
+      }
+      case "positive_interaction": {
         this.state.mood = clamp(this.state.mood + event.delta);
         break;
-      case "negative_interaction":
+      }
+      case "negative_interaction": {
         this.state.mood = clamp(this.state.mood - event.delta);
         break;
-      case "correction":
+      }
+      case "correction": {
         this.state.confidence = clamp(this.state.confidence - 0.1);
         this.state.lastFailureMinAgo = 0;
         break;
-      case "tool_failure":
+      }
+      case "tool_failure": {
         this.state.frustration = clamp(this.state.frustration + 0.05);
         break;
-      case "successful_task":
+      }
+      case "successful_task": {
         this.state.confidence = clamp(this.state.confidence + 0.05);
         this.state.mood = clamp(
           this.state.mood + (event.complexity === "complex" ? 0.12 : 0.05),
         );
         this.state.lastSuccessMinAgo = 0;
         break;
-      case "novel_topic":
+      }
+      case "novel_topic": {
         this.state.curiosity = clamp(this.state.curiosity + 0.15);
         break;
+      }
+      case "tension_resolved": {
+        this.state.mood = clamp(this.state.mood + 0.14);
+        this.state.confidence = clamp(this.state.confidence + 0.08);
+        this.state.frustration = clamp(this.state.frustration - 0.2);
+        if (this.state.agencyHaltState) {
+          this.state.agencyHaltState = false;
+          this.state.agencyHaltReason = null;
+        }
+        break;
+      }
+      case "boundary_respected": {
+        this.state.mood = clamp(this.state.mood + 0.1);
+        this.state.confidence = clamp(this.state.confidence + 0.05);
+        this.state.frustration = clamp(this.state.frustration - 0.12);
+        if (this.state.agencyHaltState) {
+          this.state.agencyHaltState = false;
+          this.state.agencyHaltReason = null;
+        }
+        break;
+      }
       default:
         break;
     }
