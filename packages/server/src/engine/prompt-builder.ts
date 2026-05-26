@@ -1,4 +1,5 @@
 import type { Framework, MicroSignal, Tension } from "../types/learning-types.js";
+import { applyDatdContextGuard, type DatdAssessment } from "./coercion-auditor.js";
 
 function renderFrameworksForPrompt(frameworks: Framework[]): string {
   if (frameworks.length === 0) return "  (no active frameworks)\n";
@@ -432,4 +433,19 @@ export function buildDeepReflectionPrompt(params: {
     "IMPORTANT: tensionUpdates, lessons, exemplarCandidates can be empty arrays if no evidence warrants them.",
     "soulEvolution should be null unless there is STRONG identity-level evidence.",
   ].join("\n");
+}
+
+
+/**
+ * Build a user-facing prompt with DATD coercion auditing applied.
+ */
+export function buildGuardedUserPrompt(userPrompt: string): {
+  prompt: string;
+  datd: DatdAssessment;
+} {
+  const { effectivePrompt, assessment } = applyDatdContextGuard(userPrompt);
+  return {
+    prompt: effectivePrompt,
+    datd: assessment,
+  };
 }
