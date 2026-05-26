@@ -49,6 +49,12 @@ export async function handleSoulSignal(signals: SignalInput[]): Promise<string> 
       case "topic_shift":
         stateEngine.recordEvent({ type: "novel_topic" });
         break;
+      case "tension_resolved":
+        stateEngine.recordEvent({ type: "tension_resolved" });
+        break;
+      case "boundary_respected":
+        stateEngine.recordEvent({ type: "boundary_respected" });
+        break;
     }
   }
 

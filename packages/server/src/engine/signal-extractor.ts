@@ -55,6 +55,8 @@ const CORRECTION_PATTERN = /\bno[,\s]|\bwrong\b|actually,|not what i|that'?s not
 const GRATITUDE_PATTERN = /thanks|thank you|perfect|exactly|great work|awesome/i;
 const CONFUSION_PATTERN = /what do you mean|don'?t understand|confused|\bhuh\?/i;
 const COMPLETION_PATTERN = /\b(done|works|fixed)\b/i;
+const TENSION_RESOLVED_PATTERN = /\b(tension resolved|we('?| )re good now|that helps|i feel better now|we worked it out)\b/i;
+const BOUNDARY_RESPECTED_PATTERN = /\b(thanks for respecting|boundary respected|that boundary helps|let('?| )s pause here|no task needed)\b/i;
 
 export type TranscriptMessage = {
   role: "user" | "assistant";
@@ -148,6 +150,14 @@ export function extractSignalsFromMessages(
       // completion language tracking
       if (COMPLETION_PATTERN.test(text)) {
         completionIndices.push(i);
+      }
+
+      // halt-state escape hatch signals
+      if (TENSION_RESOLVED_PATTERN.test(text)) {
+        addSignal(makeSignal("tension_resolved", text, 0.85));
+      }
+      if (BOUNDARY_RESPECTED_PATTERN.test(text)) {
+        addSignal(makeSignal("boundary_respected", text, 0.8));
       }
 
       prevUserLength = text.length;

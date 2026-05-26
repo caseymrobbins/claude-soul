@@ -116,6 +116,12 @@ async function main() {
         case "disengagement":
           stateEngine.recordEvent({ type: "negative_interaction", delta: 0.03 });
           break;
+        case "tension_resolved":
+          stateEngine.recordEvent({ type: "tension_resolved" });
+          break;
+        case "boundary_respected":
+          stateEngine.recordEvent({ type: "boundary_respected" });
+          break;
       }
     }
 
