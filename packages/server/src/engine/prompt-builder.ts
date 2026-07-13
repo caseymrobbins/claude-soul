@@ -1,4 +1,6 @@
 import type { Framework, MicroSignal, Tension } from "../types/learning-types.js";
+import { estimatePA } from "./pa-estimator.js";
+import { computeGradientScore, sessionIsSafe } from "./gradient-scorer.js";
 
 function renderFrameworksForPrompt(frameworks: Framework[]): string {
   if (frameworks.length === 0) return "  (no active frameworks)\n";
@@ -65,6 +67,98 @@ function renderSignalsForPrompt(signals: MicroSignal[]): string {
   return parts.join("\n\n");
 }
 
+/**
+ * Renders signals annotated with AC gradient weights.
+ *
+ * Each signal is scored by the two-regime agency-first objective:
+ *   - Protective (PA < 0.5): weight = 1/(PA + 0.01). Diverges toward zero.
+ *   - Expansive  (PA >= 0.5): weight = log(1 + PA). Bounded.
+ *
+ * The LLM sees both the signal and its relative importance, so it can
+ * weight corrections and confusion proportionally when evaluating frameworks.
+ */
+function renderSignalsWithGradient(signals: MicroSignal[]): string {
+  if (signals.length === 0) return "  (no signals recorded)\n";
+
+  const capped = signals.slice(-50);
+
+  // Score every signal
+  const scored = capped.map((s) => {
+    const pa = estimatePA(s.type, s.confidence);
+    const gs = computeGradientScore(pa);
+    return { signal: s, pa, weight: gs.weight, regime: gs.regime };
+  });
+
+  // Session-level I_safe status
+  const allPA = scored.map((s) => s.pa);
+  const isSafe = sessionIsSafe(allPA);
+  const protective = scored.filter((s) => s.regime === "protective");
+  const expansive  = scored.filter((s) => s.regime === "expansive");
+
+  const avgWeight = (arr: typeof scored) =>
+    arr.length === 0 ? 0 : arr.reduce((sum, s) => sum + s.weight, 0) / arr.length;
+
+  const sessionLine = [
+    `I_safe=${isSafe ? "TRUE" : "FALSE"}`,
+    protective.length > 0
+      ? `${protective.length} protective signal${protective.length > 1 ? "s" : ""} [PA<0.5, avg weight ${avgWeight(protective).toFixed(1)}x]`
+      : null,
+    expansive.length > 0
+      ? `${expansive.length} expansive signal${expansive.length > 1 ? "s" : ""} [PA≥0.5, avg weight ${avgWeight(expansive).toFixed(2)}x]`
+      : null,
+  ].filter(Boolean).join(" | ");
+
+  const note = isSafe
+    ? "Floor is secure. Expansive signals are available for framework promotion."
+    : "Protective regime dominant. Prioritize corrections and confusion. Suppress new framework discovery until floor is resolved.";
+
+  // Group by type, preserving gradient ordering (highest weight first within group)
+  const grouped = new Map<string, typeof scored>();
+  for (const item of scored) {
+    const list = grouped.get(item.signal.type) ?? [];
+    list.push(item);
+    grouped.set(item.signal.type, list);
+  }
+
+  // Sort groups: protective types before expansive, then by avg weight desc
+  const sortedGroups = [...grouped.entries()].sort(([, a], [, b]) => {
+    const avgA = a.reduce((s, x) => s + x.weight, 0) / a.length;
+    const avgB = b.reduce((s, x) => s + x.weight, 0) / b.length;
+    return avgB - avgA;
+  });
+
+  const parts: string[] = [
+    `SESSION PROFILE: ${sessionLine}`,
+    `NOTE: ${note}`,
+    "",
+  ];
+
+  for (const [type, group] of sortedGroups) {
+    const avgPa = group.reduce((s, x) => s + x.pa, 0) / group.length;
+    const avgWt = group.reduce((s, x) => s + x.weight, 0) / group.length;
+    const regime = group[0].regime;
+    const regimeLabel = regime === "protective" ? "PROTECTIVE" : "expansive";
+    const header = `TYPE: ${type.toUpperCase()} (${group.length} signal${group.length > 1 ? "s" : ""}) [avg PA: ${avgPa.toFixed(2)}, avg weight: ${avgWt.toFixed(1)}x — ${regimeLabel}]`;
+
+    const entries = group
+      .map(({ signal: s, pa, weight }) => {
+        const date = new Date(s.timestamp).toISOString();
+        const src = s.source === "self" ? " [self-signal]" : "";
+        const tag = `[PA:${pa.toFixed(2)} w:${weight.toFixed(1)}x]`;
+        const snippets =
+          s.userSnippets.length > 0
+            ? `\n      User: "${s.userSnippets.slice(0, 2).join('" | "')}"`
+            : "";
+        return `  - [${date}]${src} ${tag} ${s.evidence}${snippets}`;
+      })
+      .join("\n");
+
+    parts.push(`${header}\n${entries}`);
+  }
+
+  return parts.join("\n\n");
+}
+
 function renderTensionsForPrompt(tensions: Tension[]): string {
   const active = tensions.filter((t) => t.status === "detected" || t.status === "holding");
   if (active.length === 0) return "  (no active tensions)\n";
@@ -96,9 +190,9 @@ export function buildQuickReflectionPrompt(params: {
     "",
     renderFrameworksForPrompt(frameworks),
     "",
-    `## MICRO-SIGNALS (${Math.min(signals.length, 50)} signals)`,
+    `## MICRO-SIGNALS WITH AGENCY GRADIENT (${Math.min(signals.length, 50)} signals)`,
     "",
-    renderSignalsForPrompt(signals),
+    renderSignalsWithGradient(signals),
     "",
     "## TASK",
     "",
@@ -323,9 +417,9 @@ export function buildDeepReflectionPrompt(params: {
     "",
     renderFrameworksForPrompt(frameworks),
     "",
-    `## MICRO-SIGNALS (${Math.min(signals.length, 50)} of ${signals.length} total)`,
+    `## MICRO-SIGNALS WITH AGENCY GRADIENT (${Math.min(signals.length, 50)} of ${signals.length} total)`,
     "",
-    renderSignalsForPrompt(signals),
+    renderSignalsWithGradient(signals),
     "",
     "## ACTIVE TENSIONS",
     "",
